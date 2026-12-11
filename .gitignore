@@ -1,5 +1,7 @@
 /models/
 /translation-runtime/
 /tesseract-deps/
+/translate/input/*.pdf
+/translate/output/*.pdf
 __pycache__/
 *.py[cod]
