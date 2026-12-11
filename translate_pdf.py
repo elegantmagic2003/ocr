@@ -101,7 +101,9 @@ def translate(text: str, tokenizer, model) -> str:
     chunks = get_chunks(text, tokenizer)
     translated: list[str] = []
     for chunk in chunks:
-        inputs = tokenizer(chunk, return_tensors="pt", truncation=True, max_length=448)
+        # OPUS-MT's English-to-multilingual training data requires the target
+        # language tag at the start of each source segment.
+        inputs = tokenizer(f">>vie<< {chunk}", return_tensors="pt", truncation=True, max_length=448)
         with torch.inference_mode():
             output = model.generate(**inputs, max_new_tokens=448, num_beams=4)
         translated.append(tokenizer.decode(output[0], skip_special_tokens=True).strip())
