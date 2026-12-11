@@ -1,0 +1,5 @@
+/models/
+/translation-runtime/
+/tesseract-deps/
+__pycache__/
+*.py[cod]
