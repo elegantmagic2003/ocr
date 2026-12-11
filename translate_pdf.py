@@ -31,37 +31,32 @@ FONT_BOLD = Path(r"C:\Windows\Fonts\arialbd.ttf")
 
 
 def get_chunks(text: str, tokenizer, limit: int = 400) -> list[str]:
-    """Split text into chunks that fit the Marian model's 512-token input."""
+    """Split text at sentence boundaries, splitting only unusually long sentences."""
     sentences = re.split(r"(?<=[.!?])\s+", re.sub(r"\s+", " ", text).strip())
     chunks: list[str] = []
-    current = ""
+    pending = [sentence.strip() for sentence in sentences if sentence.strip()]
+    merged: list[str] = []
+    index = 0
+    while index < len(pending):
+        sentence = pending[index]
+        if re.fullmatch(r"\d+[.)]?", sentence) and index + 1 < len(pending):
+            sentence = f"{sentence} {pending[index + 1]}"
+            index += 1
+        merged.append(sentence)
+        index += 1
 
-    for sentence in sentences:
-        if not sentence:
-            continue
+    for sentence in merged:
         words = sentence.split()
-        pieces: list[str] = []
         piece = ""
         for word in words:
             candidate = f"{piece} {word}".strip()
             if piece and len(tokenizer.encode(candidate, add_special_tokens=True)) > limit:
-                pieces.append(piece)
+                chunks.append(piece)
                 piece = word
             else:
                 piece = candidate
         if piece:
-            pieces.append(piece)
-
-        for part in pieces:
-            candidate = f"{current} {part}".strip()
-            if current and len(tokenizer.encode(candidate, add_special_tokens=True)) > limit:
-                chunks.append(current)
-                current = part
-            else:
-                current = candidate
-
-    if current:
-        chunks.append(current)
+            chunks.append(piece)
     return chunks
 
 
@@ -100,13 +95,15 @@ def extract_page_text(page, tess_cmd: str | None, tessdata_dir: Path) -> str:
 def translate(text: str, tokenizer, model) -> str:
     chunks = get_chunks(text, tokenizer)
     translated: list[str] = []
-    for chunk in chunks:
-        # OPUS-MT's English-to-multilingual training data requires the target
-        # language tag at the start of each source segment.
-        inputs = tokenizer(f">>vie<< {chunk}", return_tensors="pt", truncation=True, max_length=448)
+    for offset in range(0, len(chunks), 4):
+        # OPUS-MT requires a target tag for each sentence. Batch independent
+        # sentences together to keep inference efficient without joining them.
+        batch = [f">>vie<< {chunk}" for chunk in chunks[offset : offset + 4]]
+        inputs = tokenizer(batch, return_tensors="pt", padding=True, truncation=True, max_length=448)
+        max_new_tokens = min(448, max(96, int(inputs["input_ids"].shape[1] * 1.5) + 32))
         with torch.inference_mode():
-            output = model.generate(**inputs, max_new_tokens=448, num_beams=4)
-        translated.append(tokenizer.decode(output[0], skip_special_tokens=True).strip())
+            output = model.generate(**inputs, max_new_tokens=max_new_tokens, num_beams=4)
+        translated.extend(text.strip() for text in tokenizer.batch_decode(output, skip_special_tokens=True))
     return " ".join(part for part in translated if part)
 
 
